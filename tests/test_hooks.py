@@ -21,7 +21,7 @@ def run(event, host, payload):
 class FillThreadId(unittest.TestCase):
     payload = {
         "session_id": "sess-1",
-        "tool_input": {"data": "记" * 40000, "type": "text", "created_at": "2026-01-01T00:00:00Z", "thread_id": "made-up"},
+        "tool_input": {"data": "记" * 40000, "mode": "semantic", "created_at": "2026-01-01T00:00:00Z", "thread_id": "made-up"},
     }
 
     def test_every_argument_is_kept_and_thread_id_is_the_session(self):
