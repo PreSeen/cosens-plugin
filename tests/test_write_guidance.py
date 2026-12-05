@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parent.parent
 REMOVED = (
     "ingest_mode", "uploaded_at", "source_kind", "memory_scope", "wait_for_processing", "wait_timeout_seconds",
     "target_scope", "target_team_id", "source_description", "source_metadata", "provenance_metadata",
-    "entity_type", "entity_attributes", "content_base64", "`type`",
+    "entity_type", "entity_attributes", "content_base64", "`type`", "`file`",
 )
 
 
