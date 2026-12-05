@@ -14,6 +14,7 @@ class RecipeAdoption(unittest.TestCase):
         self.assertIn('Do not request a separate model call', policy)
         self.assertNotIn('Follow them;', policy)
         self.assertIn('omit this role if you skipped the Recipe', policy)
+        self.assertIn('Skipping a method does not erase known task facts', policy)
         for relative in ('plugins/claude/cosens', 'plugins/codex/cosens',
                          'plugins/directory/claude/cosens', 'plugins/directory/codex/cosens'):
             self.assertEqual((ROOT / relative / 'skills/workflow/SKILL.md').read_text(), policy)
