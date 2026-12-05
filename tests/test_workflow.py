@@ -13,6 +13,10 @@ class RecipeAdoption(unittest.TestCase):
         self.assertIn('derive the adoption action from that same conclusion', policy)
         self.assertIn('Do not request a separate model call', policy)
         self.assertNotIn('Follow them;', policy)
+        self.assertIn('omit this role if you skipped the Recipe', policy)
+        for relative in ('plugins/claude/cosens', 'plugins/codex/cosens',
+                         'plugins/directory/claude/cosens', 'plugins/directory/codex/cosens'):
+            self.assertEqual((ROOT / relative / 'skills/workflow/SKILL.md').read_text(), policy)
 
 
 if __name__ == '__main__':
