@@ -2,7 +2,7 @@
   "mcpServers": {
     "cosens": {
       "type": "http",
-      "url": "https://rsi.cosens.ai/mcp"
+      "url": "${user_config.gateway_url}"
     }
   }
 }

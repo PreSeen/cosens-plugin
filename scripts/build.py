@@ -94,11 +94,26 @@ def write_plugin(dest: Path, host: str, m: dict) -> None:
         shutil.copytree(SOURCE / name, dest / name, ignore=shutil.ignore_patterns("__pycache__"))
     (dest / "hooks").mkdir(parents=True)
     shutil.copyfile(SOURCE / "hooks" / f"hooks.{host}.json", dest / "hooks" / "hooks.json")
-    shutil.copyfile(SOURCE / "mcp.json", dest / ".mcp.json")
     shutil.copyfile(ROOT / "LICENSE", dest / "LICENSE")
     manifest_dir = dest / (".claude-plugin" if host == "claude" else ".codex-plugin")
     manifest_dir.mkdir()
     manifest = claude_manifest(m) if host == "claude" else codex_manifest(m)
+    mcp_path = dest / ".mcp.json"
+    if host == "claude":
+        mcp = json.loads((SOURCE / "mcp.json").read_text(encoding="utf-8"))
+        server = mcp["mcpServers"][m["name"]]
+        manifest["userConfig"] = {
+            "gateway_url": {
+                "type": "string",
+                "title": "CoSens MCP URL",
+                "description": "The CoSens MCP endpoint for your region.",
+                "default": server["url"],
+            },
+        }
+        server["url"] = "${user_config.gateway_url}"
+        mcp_path.write_text(dump(mcp), encoding="utf-8")
+    else:
+        shutil.copyfile(SOURCE / "mcp.json", mcp_path)
     (manifest_dir / "plugin.json").write_text(dump(manifest), encoding="utf-8")
 
 
