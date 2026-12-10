@@ -15,7 +15,9 @@ Write with `memory_write` only when something is confirmed durable:
 - a status that supersedes an older durable relation
 - a concise summary of important completed work
 
-`wait_for_processing`: Leave it false unless the next step needs the relations extracted from this write: the call returns after the episode is saved, and its sentences are indexed for recall within seconds, while extraction usually takes one to a few minutes, so a wait normally ends at wait_timeout_seconds and only delays the reply.
+`wait_seconds`: Leave it 0 unless the next step needs the relations extracted from this write: the call returns after the episode is saved, and its sentences are indexed for recall within seconds, while extraction usually takes one to a few minutes, so a short wait normally runs out and only delays the reply.
+
+Leave `mode` at `auto` and `distill` at false for a short distilled note (but `auto` may choose `semantic`, which extracts no relations: when the next step needs relations and the user authorized extraction, pass `mode=graph` and check the receipt before continuing), and keep `scope` at `personal` unless the user explicitly asks to publish to a team or the company.
 
 Keep it to one short, distilled natural-language relation or summary — never a raw transcript. Use the original source time for `created_at`, not the current time. When writing about the authenticated user, call `user_get` first (if their display name isn't already visible) and name them — don't flatten them to a generic "user" / "用户".
 
