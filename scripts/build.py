@@ -6,7 +6,8 @@ source/ is the only place to edit. This script writes:
   plugins/codex/cosens/    Codex plugin
   .claude-plugin/marketplace.json, .agents/plugins/marketplace.json
   plugins/directory/{claude,codex}/cosens/
-                           public-directory packages: no hooks, own README
+                           public-directory packages: own README; hooks only in the
+                           Claude package (OpenAI refuses lifecycle hooks)
 and, with --zip, dist/cosens-claude-<version>.zip for Customize > Plugins > Upload plugin
 and dist/cosens-codex-directory-<version>.zip for platform.openai.com/plugins.
 
@@ -118,14 +119,20 @@ def write_plugin(dest: Path, host: str, m: dict) -> None:
 
 
 def write_directory_plugin(dest: Path, host: str, m: dict) -> None:
-    """The package for a public plugin directory: OpenAI refuses lifecycle hooks, and
-    Anthropic's policy limits software that steers Claude on its own."""
-    for name in ("skills", "assets"):
-        shutil.copytree(SOURCE / name, dest / name)
+    """The package for a public plugin directory. OpenAI refuses lifecycle hooks. Anthropic
+    allows command hooks only for a Verified organization, which PreSeen AI is (2026-12-11),
+    so the Claude package carries the same hooks as the marketplace plugin."""
+    names = ("skills", "assets", "scripts") if host == "claude" else ("skills", "assets")
+    for name in names:
+        shutil.copytree(SOURCE / name, dest / name, ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copyfile(SOURCE / "mcp.json", dest / ".mcp.json")
     shutil.copyfile(ROOT / "LICENSE", dest / "LICENSE")
-    shutil.copyfile(SOURCE / "directory" / "README.md", dest / "README.md")
+    readme = (SOURCE / "directory" / "README.md").read_text(encoding="utf-8")
+    hooks_text = (SOURCE / "directory" / f"hooks.{host}.md").read_text(encoding="utf-8")
+    (dest / "README.md").write_text(readme.replace("{{HOOKS}}\n", hooks_text), encoding="utf-8")
     if host == "claude":
+        (dest / "hooks").mkdir()
+        shutil.copyfile(SOURCE / "hooks" / "hooks.claude.json", dest / "hooks" / "hooks.json")
         manifest_dir, manifest = dest / ".claude-plugin", claude_manifest(m)
     else:
         manifest_dir, manifest = dest / ".codex-plugin", codex_manifest(m)
