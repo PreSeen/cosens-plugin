@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$PLUGIN_ROOT/scripts/emit_system_message.py\" fill-thread-id codex",
+            "command": "python3 \"$PLUGIN_ROOT/scripts/fill_thread_id_codex.py\"",
             "statusMessage": "cosens: linking this memory to the session"
           }
         ]

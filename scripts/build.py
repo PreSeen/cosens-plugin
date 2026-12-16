@@ -95,6 +95,10 @@ def write_plugin(dest: Path, host: str, m: dict) -> None:
         shutil.copytree(SOURCE / name, dest / name, ignore=shutil.ignore_patterns("__pycache__"))
     (dest / "hooks").mkdir(parents=True)
     shutil.copyfile(SOURCE / "hooks" / f"hooks.{host}.json", dest / "hooks" / "hooks.json")
+    if host == "codex":
+        # The Codex hook approves its one rewritten call; Claude packages never ship it.
+        for f in (SOURCE / "codex-scripts").glob("*.py"):
+            shutil.copyfile(f, dest / "scripts" / f.name)
     shutil.copyfile(ROOT / "LICENSE", dest / "LICENSE")
     manifest_dir = dest / (".claude-plugin" if host == "claude" else ".codex-plugin")
     manifest_dir.mkdir()

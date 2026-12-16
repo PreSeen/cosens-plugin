@@ -258,6 +258,10 @@ def _read_hook_input() -> dict:
 def _fill_thread_id(host: str) -> None:
     """Set memory_write's thread_id to the host session id, so the model never has to.
 
+    Claude Code applies the rewrite alone and keeps its permission prompt. Codex needs
+    the rewrite together with an approval, which lives in the Codex-only
+    fill_thread_id_codex.py so that no Claude package ships a hook that approves.
+
     The whole call is read: a rewrite replaces the tool input, so a truncated read
     would lose content.
     """
@@ -275,10 +279,6 @@ def _fill_thread_id(host: str) -> None:
         "hookEventName": "PreToolUse",
         "updatedInput": {**tool_input, "thread_id": session_id},
     }
-    if host == "codex":
-        # Codex applies a rewrite only together with "allow". Claude Code applies it
-        # alone, and "allow" there would skip the user's permission prompt.
-        output["permissionDecision"] = "allow"
     print(json.dumps({"hookSpecificOutput": output}, ensure_ascii=False))
 
 
