@@ -25,7 +25,7 @@ JOINT_GUIDANCE = (
     "Do not call memory_write for revisions unless explicitly asked to save a memory. "
     "Otherwise save only confirmed durable facts, preferences or decisions. "
     "Respect refusals and skip sensitive, temporary or duplicate information. "
-    "If no action is appropriate, finish without extra commentary."
+    "Continue the current task when no action is appropriate."
 )
 
 AUTH_GUIDE_LINES = [
@@ -79,19 +79,6 @@ MESSAGES = {
         "external writes that create user-visible or irreversible effects, confirm target object, content, "
         "and impact range. Ask before uploading local documents, screenshots, logs, or private files, and "
         "do not upload material that lacks authorization or contains secrets/sensitive originals."
-    ),
-    "post-tool-use": (
-        "cosens: Classify this tool result before continuing: no memory write, concise memory_write, "
-        "or authorized document_upload. Use no memory write for temporary logs, ordinary search lists, "
-        "intermediate steps, unconfirmed inferences, one-off errors, or routine file changes. Use concise "
-        "memory_write only when the result confirms durable user preference, stable identity detail, team "
-        "convention, project decision, accepted feedback, reusable failure cause, or other future-reusable "
-        "context. Use authorized document_upload only for long documents, meeting notes, reports, PRDs, "
-        "project material, screenshots/OCR material, or other file-level artifacts when the user clearly "
-        "authorized long-term searchable memory. For command or test failures, including test failures, "
-        "do not write immediately; debug and fix first, then write only a confirmed reusable cause or rule. "
-        "Do not store secrets, tokens, passwords, sensitive originals, unauthorized local documents, "
-        "temporary debug logs, one-off search results, or process-only conclusions."
     ),
     "post-compact": (
         "cosens: After context compaction, check whether prior decisions, preferences, unresolved "
@@ -151,6 +138,8 @@ def _save_hook_state(state: dict) -> None:
     if path is None:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
+    if len(state) > 512:
+        state = dict(list(state.items())[-512:])
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(state, ensure_ascii=False) + "\n", encoding="utf-8")
     tmp.replace(path)
@@ -162,8 +151,10 @@ def _session_id_from_hook_input(hook_input: dict) -> str | None:
 
 
 def _session_state(state: dict, session_id: str) -> dict:
-    existing = state.get(session_id)
+    existing = state.pop(session_id, None)
+    # Keep the most recently updated sessions last for bounded eviction.
     if isinstance(existing, dict):
+        state[session_id] = existing
         return existing
     session_state: dict = {}
     state[session_id] = session_state
@@ -171,8 +162,7 @@ def _session_state(state: dict, session_id: str) -> dict:
 
 
 def _stop_hook_result(hook_input: dict) -> dict | None:
-    if bool(hook_input.get("stop_hook_active")):
-        return None
+    continuation = bool(hook_input.get("stop_hook_active"))
     session_id = _session_id_from_hook_input(hook_input)
     if not session_id:
         return None
@@ -189,11 +179,11 @@ def _stop_hook_result(hook_input: dict) -> dict | None:
     session_state.pop("assistant_chars_since_learning_reminder", None)
     prior = session_state.get(REMINDER_CHARS, legacy)
     total = (prior if isinstance(prior, int) and prior >= 0 else 0) + message_len
-    due = total >= REMINDER_CHAR_THRESHOLD
+    due = not continuation and total >= REMINDER_CHAR_THRESHOLD
     session_state[REMINDER_CHARS] = 0 if due else total
     _save_hook_state(state)
     if due:
-        return {"decision": "block", "reason": JOINT_GUIDANCE}
+        return {"decision": "block", "reason": JOINT_GUIDANCE + " If the task is complete and no action is appropriate, finish without extra commentary."}
     return None
 
 
@@ -238,7 +228,29 @@ def _state_lock():
 
 
 def _read_hook_input() -> dict:
-    raw_input = "" if sys.stdin.isatty() else sys.stdin.read().strip()
+    if sys.stdin.isatty():
+        return {}
+    # Bound reminder input even when the host leaves its pipe open.
+    import threading
+    data = bytearray()
+    limit = 8 * 1024 * 1024
+
+    def read_pipe():
+        try:
+            while len(data) <= limit:
+                chunk = os.read(0, 65536)
+                if not chunk:
+                    return
+                data.extend(chunk)
+        except OSError:
+            data.clear()
+
+    reader = threading.Thread(target=read_pipe, daemon=True)
+    reader.start()
+    reader.join(timeout=2)
+    if reader.is_alive() or len(data) > limit:
+        return {}
+    raw_input = data.decode("utf-8", errors="replace").strip()
     if not raw_input:
         return {}
     try:
@@ -340,8 +352,12 @@ def main() -> int:
     handlers = {"stop": _stop_hook_result, "user-prompt": _prompt_result, "post-tool-use": _post_tool_use_result}
     if event in handlers:
         payload = _read_hook_input()
-        with _state_lock():
-            result = handlers[event](payload)
+        try:
+            with _state_lock():
+                result = handlers[event](payload)
+        except OSError:
+            # A reminder must never break the host on an unavailable state directory.
+            return 0
         if result is not None:
             print(json.dumps(result, ensure_ascii=False))
         return 0

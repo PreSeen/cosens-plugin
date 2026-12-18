@@ -74,3 +74,36 @@ class Reminders(unittest.TestCase):
         for n in range(1, 7):
             out = self.hook('post-tool-use', tool_name='Read')
             self.assertEqual(bool(out), n % 3 == 0)
+
+    def test_mid_task_and_continuation(self):
+        self.hook('stop', last_assistant_message='x' * 5000)
+        self.assertFalse(self.hook('stop', stop_hook_active=True, last_assistant_message='x' * 3000))
+        self.assertNotIn('finish without', self.hook('user-prompt')['hookSpecificOutput']['additionalContext'])
+        self.assertIn('finish without', self.hook('stop', last_assistant_message='x' * 2000)['reason'])
+
+    def test_unusable_state(self):
+        self.data = str(Path(self.data) / 'file')
+        Path(self.data).touch()
+        self.assertFalse(self.hook('post-tool-use'))
+
+    def test_history_is_bounded(self):
+        self.hook('stop', last_assistant_message='x')
+        path = next(Path(self.data).glob('*.json'))
+        path.write_text(json.dumps({str(i): {} for i in range(1024)}))
+        self.hook('post-tool-use')
+        data = json.loads(path.read_text())
+        self.assertLessEqual(len(data), 512)
+        self.assertIn('a', data)
+
+    def test_open_pipe_does_not_hang(self):
+        with subprocess.Popen(
+            [sys.executable, str(ROOT / 'source/scripts/emit_system_message.py'), 'stop'],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            env={**os.environ, 'PLUGIN_DATA': self.data},
+        ) as proc:
+            try:
+                self.assertEqual(proc.wait(timeout=5), 0)
+                self.assertEqual(proc.stdout.read(), b'')
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
