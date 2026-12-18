@@ -107,3 +107,21 @@ class Reminders(unittest.TestCase):
             finally:
                 if proc.poll() is None:
                     proc.kill()
+
+    def test_complete_open_pipe_and_corrupted_state(self):
+        self.hook('stop', last_assistant_message='x')
+        next(Path(self.data).glob('*.json')).write_bytes(b'\xff')
+        with subprocess.Popen(
+            [sys.executable, str(ROOT / 'source/scripts/emit_system_message.py'), 'stop'],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            env={**os.environ, 'PLUGIN_DATA': self.data},
+        ) as proc:
+            try:
+                proc.stdin.write(json.dumps(dict(session_id='a', last_assistant_message='x'*5000)).encode())
+                proc.stdin.flush()
+                self.assertEqual(proc.wait(timeout=4), 0)
+                reason = json.loads(proc.stdout.read())['reason']
+                self.assertNotIn('Continue the current task', reason)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()

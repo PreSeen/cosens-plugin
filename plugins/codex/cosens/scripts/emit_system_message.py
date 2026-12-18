@@ -4,10 +4,15 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+MAX_INPUT_BYTES = 8 * 1024 * 1024
+INPUT_TIMEOUT = 2
+LOCK_TIMEOUT = 0.5
 HOOK_STATE_FILE_NAME = "cosens_hook_state.json"
 REMINDER_CHAR_THRESHOLD = 5_000
 REMINDER_CHARS = "assistant_chars_since_reminder"
@@ -25,8 +30,9 @@ JOINT_GUIDANCE = (
     "Do not call memory_write for revisions unless explicitly asked to save a memory. "
     "Otherwise save only confirmed durable facts, preferences or decisions. "
     "Respect refusals and skip sensitive, temporary or duplicate information. "
-    "Continue the current task when no action is appropriate."
 )
+STOP_GUIDANCE = JOINT_GUIDANCE + "If the task is complete and no action is appropriate, finish without extra commentary."
+MID_TASK_GUIDANCE = JOINT_GUIDANCE + "Continue the current task when no action is appropriate."
 
 AUTH_GUIDE_LINES = [
     "Use the configured `cosens` MCP tools directly. Authentication is managed by the MCP client's OAuth session; do not hand-craft curl or ad hoc HTTP requests for memory access. The one exception is the upload command the `document` skill spells out, run with the `upload_url` that `upload_file` returns.",
@@ -128,16 +134,18 @@ def _load_hook_state() -> dict:
         return {}
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
         return {}
     return payload if isinstance(payload, dict) else {}
 
 
-def _save_hook_state(state: dict) -> None:
+def _save_hook_state(state: dict, session_id: str) -> None:
     path = _hook_state_path()
     if path is None:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
+    # JSON preserves insertion order. Evict the least recently updated sessions.
+    state[session_id] = state.pop(session_id)
     if len(state) > 512:
         state = dict(list(state.items())[-512:])
     tmp = path.with_suffix(".tmp")
@@ -151,10 +159,8 @@ def _session_id_from_hook_input(hook_input: dict) -> str | None:
 
 
 def _session_state(state: dict, session_id: str) -> dict:
-    existing = state.pop(session_id, None)
-    # Keep the most recently updated sessions last for bounded eviction.
+    existing = state.get(session_id)
     if isinstance(existing, dict):
-        state[session_id] = existing
         return existing
     session_state: dict = {}
     state[session_id] = session_state
@@ -181,16 +187,16 @@ def _stop_hook_result(hook_input: dict) -> dict | None:
     total = (prior if isinstance(prior, int) and prior >= 0 else 0) + message_len
     due = not continuation and total >= REMINDER_CHAR_THRESHOLD
     session_state[REMINDER_CHARS] = 0 if due else total
-    _save_hook_state(state)
+    _save_hook_state(state, session_id)
     if due:
-        return {"decision": "block", "reason": JOINT_GUIDANCE + " If the task is complete and no action is appropriate, finish without extra commentary."}
+        return {"decision": "block", "reason": STOP_GUIDANCE}
     return None
 
 
 def _prompt_result(hook_input: dict) -> dict | None:
     session_id = _session_id_from_hook_input(hook_input)
     if session_id and _session_state(_load_hook_state(), session_id).get("has_reply"):
-        return _additional_context_payload("UserPromptSubmit", JOINT_GUIDANCE)
+        return _additional_context_payload("UserPromptSubmit", MID_TASK_GUIDANCE)
     return None
 
 
@@ -202,9 +208,9 @@ def _post_tool_use_result(hook_input: dict) -> dict | None:
     session = _session_state(state, session_id)
     prior = session.get("tool_count", 0)
     session["tool_count"] = ((prior if isinstance(prior, int) else 0) + 1) % 3
-    _save_hook_state(state)
+    _save_hook_state(state, session_id)
     if not session["tool_count"]:
-        return _additional_context_payload("PostToolUse", JOINT_GUIDANCE)
+        return _additional_context_payload("PostToolUse", MID_TASK_GUIDANCE)
     return None
 
 
@@ -220,10 +226,19 @@ def _state_lock():
         if os.name == "nt":
             import msvcrt
             lock.seek(0)
-            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            acquire = lambda: msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         else:
             import fcntl
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            acquire = lambda: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        deadline = time.monotonic() + LOCK_TIMEOUT
+        while True:
+            try:
+                acquire()
+                break
+            except (BlockingIOError, PermissionError):
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.01)
         yield
 
 
@@ -231,33 +246,32 @@ def _read_hook_input() -> dict:
     if sys.stdin.isatty():
         return {}
     # Bound reminder input even when the host leaves its pipe open.
-    import threading
-    data = bytearray()
-    limit = 8 * 1024 * 1024
+    result = {}
 
     def read_pipe():
+        data = bytearray()
         try:
-            while len(data) <= limit:
+            while len(data) <= MAX_INPUT_BYTES:
                 chunk = os.read(0, 65536)
                 if not chunk:
                     return
                 data.extend(chunk)
-        except OSError:
-            data.clear()
+                if len(data) > MAX_INPUT_BYTES or not chunk.rstrip().endswith(b"}"):
+                    continue
+                try:
+                    payload = json.loads(data)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(payload, dict):
+                    result.update(payload)
+                return
+        except (OSError, ValueError, RecursionError):
+            return
 
     reader = threading.Thread(target=read_pipe, daemon=True)
     reader.start()
-    reader.join(timeout=2)
-    if reader.is_alive() or len(data) > limit:
-        return {}
-    raw_input = data.decode("utf-8", errors="replace").strip()
-    if not raw_input:
-        return {}
-    try:
-        payload = json.loads(raw_input)
-    except json.JSONDecodeError:
-        return {}
-    return payload if isinstance(payload, dict) else {}
+    reader.join(timeout=INPUT_TIMEOUT)
+    return {} if reader.is_alive() else result
 
 
 def _fill_thread_id(host: str) -> None:
