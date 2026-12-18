@@ -125,3 +125,8 @@ class Reminders(unittest.TestCase):
             finally:
                 if proc.poll() is None:
                     proc.kill()
+
+    def test_prompt_is_neutral_and_invalid_unicode_is_safe(self):
+        self.hook('stop', last_assistant_message='x', session='\ud800')
+        self.hook('stop', last_assistant_message='x')
+        self.assertNotIn('Continue the current task', self.hook('user-prompt')['hookSpecificOutput']['additionalContext'])

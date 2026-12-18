@@ -149,7 +149,7 @@ def _save_hook_state(state: dict, session_id: str) -> None:
     if len(state) > 512:
         state = dict(list(state.items())[-512:])
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(state, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp.write_text(json.dumps(state) + "\n", encoding="utf-8")
     tmp.replace(path)
 
 
@@ -196,7 +196,7 @@ def _stop_hook_result(hook_input: dict) -> dict | None:
 def _prompt_result(hook_input: dict) -> dict | None:
     session_id = _session_id_from_hook_input(hook_input)
     if session_id and _session_state(_load_hook_state(), session_id).get("has_reply"):
-        return _additional_context_payload("UserPromptSubmit", MID_TASK_GUIDANCE)
+        return _additional_context_payload("UserPromptSubmit", JOINT_GUIDANCE)
     return None
 
 
@@ -281,15 +281,9 @@ def _fill_thread_id(host: str) -> None:
     the rewrite together with an approval, which lives in the Codex-only
     fill_thread_id_codex.py so that no Claude package ships a hook that approves.
 
-    The whole call is read: a rewrite replaces the tool input, so a truncated read
-    would lose content.
+    Only rewrite complete input. Skip the rewrite if the payload is unavailable.
     """
-    try:
-        hook_input = json.loads(sys.stdin.read())
-    except json.JSONDecodeError:
-        return
-    if not isinstance(hook_input, dict):
-        return
+    hook_input = _read_hook_input()
     session_id = _session_id_from_hook_input(hook_input)
     tool_input = hook_input.get("tool_input")
     if not session_id or not isinstance(tool_input, dict):
