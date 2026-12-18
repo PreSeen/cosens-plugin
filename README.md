@@ -7,7 +7,7 @@ The official CoSens plugin for Claude and Codex. It connects your agent to CoSen
 | `recall` | Looks up your past decisions, preferences, people and documents before substantial work. |
 | `remember` | Saves a short, confirmed, durable decision or preference. |
 | `document` | Uploads a long file you authorize so it becomes searchable memory. |
-| `workflow` | Finds a reusable Recipe before a task, and lets CoSens learn a new version from a delivery you confirm. |
+| `workflow` | Finds a reusable Recipe before a task, and asks for explicit approval before learning a reusable method. |
 
 The answering Agent treats each Recipe as a candidate method. In its existing reasoning it checks scope, prerequisites and exclusions, then keeps its adoption action, reason and actual work consistent. A skipped Recipe does not stop the task. The workflow adds no applicability API, classifier or separate model request.
 
@@ -54,6 +54,10 @@ codex plugin add cosens@cosens-plugin
 codex mcp login cosens
 ```
 
+Each session uses one counter for completed assistant output. At 5,000 Unicode characters, Stop resets the counter and prompts one combined memory and learning check. This can add a model turn. The continuation cannot recursively block itself. User follow-ups and every third tool result also prompt both checks. These events, memory writes and learning submissions leave the character count unchanged. Hooks store counters and session state without message text. The agent decides whether to save durable information or invite learning. Only explicit learning consent authorizes training.
+
+Clients without hooks rely on tool descriptions and the workflow skill. They cannot count unseen conversation text.
+
 ## Sign-in and the RSI tools
 
 The plugin signs in with OAuth in the browser and stores no credential. The consent page lists what the connection may do: read and write your memory, upload documents, and read and create Recipes and runs in RSI. After you approve, both the Memory and the RSI tools work.
@@ -91,7 +95,7 @@ The Memory skills and the hook script follow the Memory service's tool guidance;
 
 ## Public directories
 
-The packages under `plugins/directory/` are the ones submitted to the Claude and OpenAI plugin directories. They carry no hooks. `scripts/build.py --zip` also writes the OpenAI upload archive. The OpenAI review test cases are in `source/directory/codex-review.json`.
+The packages under `plugins/directory/` are the ones submitted to the Claude and OpenAI plugin directories. The Claude directory package includes hooks. The OpenAI directory package has no hooks. `scripts/build.py --zip` also writes the OpenAI upload archive. The OpenAI review test cases are in `source/directory/codex-review.json`.
 
 ## License
 

@@ -41,7 +41,27 @@
           {
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/emit_system_message.py\" stop",
-            "statusMessage": "cosens: checking for durable memory before finishing"
+            "statusMessage": "cosens: checking memory and learning reminders"
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/emit_system_message.py\" user-prompt"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/emit_system_message.py\" post-tool-use"
           }
         ]
       }

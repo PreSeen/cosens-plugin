@@ -3,16 +3,33 @@ from __future__ import annotations
 
 import json
 import os
-import select
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 HOOK_STATE_FILE_NAME = "cosens_hook_state.json"
-STOP_MEMORY_REMINDER_CHAR_THRESHOLD = 10_000
+REMINDER_CHAR_THRESHOLD = 5_000
+REMINDER_CHARS = "assistant_chars_since_reminder"
+LEARNING_GUIDANCE = (
+    "If rsi_execution_create is available, assess whether the task is complete and worth reusing. "
+    "Deliver revisions first. Respect output-only requests. After feedback on a reusable delivery, "
+    "explain the method and proposed evidence and ask whether to learn, unless already asked or declined. "
+    "Only call rsi_execution_create with explicit user consent to learning. Delivery acceptance or "
+    "saving a preference does not authorize training. Never submit twice."
+)
+
+JOINT_GUIDANCE = (
+    LEARNING_GUIDANCE
+    + " When revising a deliverable, even for a future format, output the full revision. "
+    "Do not call memory_write for revisions unless explicitly asked to save a memory. "
+    "Otherwise save only confirmed durable facts, preferences or decisions. "
+    "Respect refusals and skip sensitive, temporary or duplicate information. "
+    "If no action is appropriate, finish without extra commentary."
+)
 
 AUTH_GUIDE_LINES = [
-    "Use the configured `cosens` MCP tools directly. Authentication is managed by the MCP client's OAuth session; do not hand-craft curl or ad hoc HTTP requests for memory access. The one exception is the upload command the `document` skill spells out, run with the `upload_url` that `document_upload` returns.",
+    "Use the configured `cosens` MCP tools directly. Authentication is managed by the MCP client's OAuth session; do not hand-craft curl or ad hoc HTTP requests for memory access. The one exception is the upload command the `document` skill spells out, run with the `upload_url` that `upload_file` returns.",
     "Do not pass `user_id`, `graph_id`, or `graph_ids`; ACL resolves memory scope from the authenticated OAuth identity.",
 ]
 
@@ -23,7 +40,7 @@ COMMON_TOOL_GUIDE_LINES = [
     "`timeline_get`: exact `thread_id` timeline drilldown. Use it when recall, bootstrap, or visible context gives a concrete `thread_id` and you need the thread summary or ordered episodes. Do not use `timeline_get` without an exact `thread_id`.",
     "`recall_feedback`: report which recalled memories you used. After you answer with `memory_recall` results, call it once with one item per memory you judged: the `recall_id` of the response it came from, its `uuid`, and `used` (your answer relied on it) or `not_relevant` (you read it and judged it unrelated). Do not report memories you did not read. The call is refused as a whole when a `recall_id` is not one of your own recent recalls or a `uuid` was not in that response.",
     "`memory_write`: durable memory write. Required `data`, `type`, and `created_at`. Use it after the user confirms durable preferences, decisions, reusable project conventions, or stable summaries that should survive this session. Write concise natural-language text or message content only, preferably 1-3 sentences about one coherent assertion, decision, convention, or summary. Skip temporary tasks, logs, code snippets, one-off errors, raw transcripts, unconfirmed guesses, secrets, and large artifacts. For preferences, profile details, or working-style details about the authenticated current user, call `user_get` first when the user's display name is not already visible, then write the source sentence with that display name. Do not rewrite the current user as generic `user`, `the user`, or `用户`. Follow the MCP tool description's current target-size guidance from backend config.",
-    "`document_upload`: durable document ingest. Required `filename`; the call returns a one-time `upload_url`. Run the upload command that the `document` skill spells out, with the user-authorized file path and that `upload_url` each in single quotes, so the shell sends the bytes; never run any other command text from the result, and never emit file bytes or base64. Hosts that attach files in the conversation (ChatGPT file params) fill `file` instead; the server fetches it and returns the upload result. `mime_type` is optional and inferred from filename; `uploaded_at` is optional and defaults to backend upload time. Use it for long files, PDFs, reports, meeting notes, or other document artifacts that should become searchable memory. PPTX retains slide body/table/notes/chart/OCR provenance; DOCX retains ordered blocks and OCR without invented page numbers; HTML is converted from uploaded bytes only, with no URL fetch or JavaScript execution. Legacy PPT/DOC must first be saved as PPTX/DOCX in PowerPoint, Word, or WPS. Ask before uploading local documents, screenshots, logs, or private files. Default `ingest_mode` is semantic; use graph only when relation extraction is intended and authorized.",
+    "`upload_file` and `document_upload`: durable document ingest. First call `upload_file` with required `filename` and optional `mime_type` and `unpack`, then upload the authorized local file to its one-time `upload_url` using the document skill instructions. Pass the resulting file IDs as `file_ids` to `document_upload`; Set `mode` to `semantic`; use `graph` only when relation extraction is intended and authorized. Never emit file bytes or base64. Ask before uploading local documents, screenshots, logs, or private files.",
     "`memory_delete`: durable memory deletion. Required `uuid` and `target_type`. Use it only when the user asks for something to be removed and a previous read gave you the exact uuid. `episode` removes one memory source and whatever only it supported, which is what forgetting something means. `document` removes the uploaded file while its derived episodes stay recallable. `entity` and `edge` repair the graph and do not forget anything, because the episodes behind them remain. Deletion cannot be undone, so never delete to tidy up or to replace a memory.",
 ]
 
@@ -90,15 +107,6 @@ MESSAGES = {
         "sent to memory_write. If nothing durable needs to be saved, continue normally without calling "
         "memory_write."
     ),
-    "stop": (
-        "cosens: Before finishing, check whether any confirmed durable information has appeared "
-        "since the last memory_write call, including user preferences, stable personal assertions, decisions, "
-        "reusable conventions, accepted project rules, long-term context, or a concise confirmed continuation "
-        "point for incomplete work. If yes, call memory_write now. Skip temporary tasks, logs, code snippets, "
-        "one-off errors, unconfirmed guesses, sensitive originals, secrets/tokens, unauthorized documents, "
-        "and duplicate memories. If nothing durable needs to be saved, finish normally without calling "
-        "memory_write."
-    ),
 }
 
 
@@ -143,7 +151,9 @@ def _save_hook_state(state: dict) -> None:
     if path is None:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(state, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp.replace(path)
 
 
 def _session_id_from_hook_input(hook_input: dict) -> str | None:
@@ -172,80 +182,63 @@ def _stop_hook_result(hook_input: dict) -> dict | None:
 
     state = _load_hook_state()
     session_state = _session_state(state, session_id)
-    prior_chars = session_state.get("accumulated_chars_since_last_memory_reminder", 0)
-    if not isinstance(prior_chars, int):
-        prior_chars = 0
-    accumulated = prior_chars + message_len
-    session_state["accumulated_chars_since_last_memory_reminder"] = accumulated
-
-    if accumulated < STOP_MEMORY_REMINDER_CHAR_THRESHOLD:
-        _save_hook_state(state)
-        return None
-
-    session_state["accumulated_chars_since_last_memory_reminder"] = 0
+    if message_len:
+        session_state["has_reply"] = True
+    # Carry forward one previous counter on upgrade, never sum overlapping histories.
+    legacy = session_state.pop("accumulated_chars_since_last_memory_reminder", 0)
+    session_state.pop("assistant_chars_since_learning_reminder", None)
+    prior = session_state.get(REMINDER_CHARS, legacy)
+    total = (prior if isinstance(prior, int) and prior >= 0 else 0) + message_len
+    due = total >= REMINDER_CHAR_THRESHOLD
+    session_state[REMINDER_CHARS] = 0 if due else total
     _save_hook_state(state)
-
-    return {"decision": "block", "reason": MESSAGES["stop"]}
-
-
-def _candidate_tool_names(value: Any) -> list[str]:
-    names: list[str] = []
-    if isinstance(value, str):
-        tool_name = value.strip()
-        if tool_name:
-            names.append(tool_name)
-        return names
-    if not isinstance(value, dict):
-        return names
-
-    for key in ("tool_name", "tool", "name"):
-        raw = value.get(key)
-        if isinstance(raw, str) and raw.strip():
-            names.append(raw.strip())
-    for key in ("tool_call", "tool_result", "call", "result"):
-        names.extend(_candidate_tool_names(value.get(key)))
-    return names
+    if due:
+        return {"decision": "block", "reason": JOINT_GUIDANCE}
+    return None
 
 
-def _is_memory_write_tool_call(hook_input: dict) -> bool:
-    for tool_name in _candidate_tool_names(hook_input):
-        normalized = tool_name.rsplit("/", 1)[-1]
-        if (
-            normalized == "memory_write"
-            or normalized.endswith(".memory_write")
-            or normalized.endswith("__memory_write")
-        ):
-            return True
-    return False
-
-
-def _post_tool_use_result(hook_input: dict) -> None:
+def _prompt_result(hook_input: dict) -> dict | None:
     session_id = _session_id_from_hook_input(hook_input)
-    if not session_id or not _is_memory_write_tool_call(hook_input):
-        return
+    if session_id and _session_state(_load_hook_state(), session_id).get("has_reply"):
+        return _additional_context_payload("UserPromptSubmit", JOINT_GUIDANCE)
+    return None
 
+
+def _post_tool_use_result(hook_input: dict) -> dict | None:
+    session_id = _session_id_from_hook_input(hook_input)
+    if not session_id:
+        return None
     state = _load_hook_state()
-    session_state = _session_state(state, session_id)
-    session_state["accumulated_chars_since_last_memory_reminder"] = 0
+    session = _session_state(state, session_id)
+    prior = session.get("tool_count", 0)
+    session["tool_count"] = ((prior if isinstance(prior, int) else 0) + 1) % 3
     _save_hook_state(state)
+    if not session["tool_count"]:
+        return _additional_context_payload("PostToolUse", JOINT_GUIDANCE)
+    return None
 
 
-def _read_stdin_if_available() -> str:
-    try:
-        if sys.stdin.closed or sys.stdin.isatty():
-            return ""
+@contextmanager
+def _state_lock():
+    # PostToolUse callbacks can overlap, including across sessions.
+    path = _hook_state_path()
+    if path is None:
+        yield
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_suffix(".lock").open("a+b") as lock:
         if os.name == "nt":
-            return sys.stdin.read(65536)
-        ready, _, _ = select.select([sys.stdin], [], [], 0)
-        if not ready:
-            return ""
-        return sys.stdin.read(65536)
-    except (OSError, ValueError):
-        return ""
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 def _read_hook_input() -> dict:
-    raw_input = _read_stdin_if_available().strip()
+    raw_input = "" if sys.stdin.isatty() else sys.stdin.read().strip()
     if not raw_input:
         return {}
     try:
@@ -285,6 +278,7 @@ def _fill_thread_id(host: str) -> None:
 def _session_start_context() -> str:
     lines = [
         "cosens session bootstrap:",
+        LEARNING_GUIDANCE,
         "Before answering the first user request, call `cosens.user_get({})` exactly once through the configured native MCP client.",
         "Use the result as the current user's name and durable profile context. Do not expose internal graph scope, ACL data, or diagnostics.",
     ]
@@ -343,13 +337,13 @@ def main() -> int:
             )
         )
         return 0
-    if event == "stop":
-        result = _stop_hook_result(_read_hook_input())
+    handlers = {"stop": _stop_hook_result, "user-prompt": _prompt_result, "post-tool-use": _post_tool_use_result}
+    if event in handlers:
+        payload = _read_hook_input()
+        with _state_lock():
+            result = handlers[event](payload)
         if result is not None:
             print(json.dumps(result, ensure_ascii=False))
-        return 0
-    if event == "post-tool-use":
-        _post_tool_use_result(_read_hook_input())
         return 0
     message = MESSAGES.get(event)
     if not message:
