@@ -117,9 +117,14 @@ class Reminders(unittest.TestCase):
             env={**os.environ, 'PLUGIN_DATA': self.data},
         ) as proc:
             try:
-                proc.stdin.write(json.dumps(dict(session_id='a', last_assistant_message='x'*5000)).encode())
+                import time
+                payload = json.dumps(dict(session_id='a', last_assistant_message='x'*5000)).encode()
+                proc.stdin.write(payload[:-1])
                 proc.stdin.flush()
-                self.assertEqual(proc.wait(timeout=4), 0)
+                time.sleep(0.3)
+                proc.stdin.write(payload[-1:])
+                proc.stdin.flush()
+                self.assertEqual(proc.wait(timeout=1), 0)
                 reason = json.loads(proc.stdout.read())['reason']
                 self.assertNotIn('Continue the current task', reason)
             finally:

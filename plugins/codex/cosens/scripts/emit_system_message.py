@@ -186,7 +186,7 @@ def _stop_hook_result(hook_input: dict) -> dict | None:
     prior = session_state.get(REMINDER_CHARS, legacy)
     total = (prior if isinstance(prior, int) and prior >= 0 else 0) + message_len
     due = not continuation and total >= REMINDER_CHAR_THRESHOLD
-    session_state[REMINDER_CHARS] = 0 if due else total
+    session_state[REMINDER_CHARS] = 0 if due else min(total, REMINDER_CHAR_THRESHOLD)
     _save_hook_state(state, session_id)
     if due:
         return {"decision": "block", "reason": STOP_GUIDANCE}
@@ -262,22 +262,25 @@ def _read_hook_input() -> dict:
     reader.start()
     deadline = time.monotonic() + INPUT_TIMEOUT
     # Most hosts close stdin. For an open pipe, try a snapshot after a
-    # short quiet interval. Double the size between speculative parses.
-    next_size = 1
+    # short quiet interval, at most once per observed input size.
+    attempted = -1
     while True:
+        before = len(data)
         reader.join(timeout=0.05)
         done = not reader.is_alive() or time.monotonic() >= deadline
-        if not done and len(data) < next_size:
+        if not done and (len(data) != before or before == attempted):
             continue
         snapshot = bytes(data)
         if len(snapshot) > MAX_INPUT_BYTES:
+            print("Cosens hook skipped: input too large", file=sys.stderr)
             return {}
         try:
             payload = json.loads(snapshot)
         except (ValueError, RecursionError):
             if done:
+                print("Cosens hook skipped: invalid or incomplete input", file=sys.stderr)
                 return {}
-            next_size = max(1, len(snapshot) * 2)
+            attempted = len(snapshot)
             continue
         return payload if isinstance(payload, dict) else {}
 
@@ -372,7 +375,7 @@ def main() -> int:
             with _state_lock():
                 result = handlers[event](payload)
         except OSError:
-            # A reminder must never break the host on an unavailable state directory.
+            print("Cosens reminder skipped: state unavailable", file=sys.stderr)
             return 0
         if result is not None:
             print(json.dumps(result, ensure_ascii=False))
