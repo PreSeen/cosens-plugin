@@ -4,10 +4,15 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+MAX_INPUT_BYTES = 8 * 1024 * 1024
+INPUT_TIMEOUT = 2
+LOCK_TIMEOUT = 0.5
 HOOK_STATE_FILE_NAME = "cosens_hook_state.json"
 REMINDER_CHAR_THRESHOLD = 5_000
 REMINDER_CHARS = "assistant_chars_since_reminder"
@@ -25,8 +30,9 @@ JOINT_GUIDANCE = (
     "Do not call memory_write for revisions unless explicitly asked to save a memory. "
     "Otherwise save only confirmed durable facts, preferences or decisions. "
     "Respect refusals and skip sensitive, temporary or duplicate information. "
-    "If no action is appropriate, finish without extra commentary."
 )
+STOP_GUIDANCE = JOINT_GUIDANCE + "If the task is complete and no action is appropriate, finish without extra commentary."
+MID_TASK_GUIDANCE = JOINT_GUIDANCE + "Continue the current task when no action is appropriate."
 
 AUTH_GUIDE_LINES = [
     "Use the configured `cosens` MCP tools directly. Authentication is managed by the MCP client's OAuth session; do not hand-craft curl or ad hoc HTTP requests for memory access. The one exception is the upload command the `document` skill spells out, run with the `upload_url` that `upload_file` returns.",
@@ -40,7 +46,7 @@ COMMON_TOOL_GUIDE_LINES = [
     "`timeline_get`: exact `thread_id` timeline drilldown. Use it when recall, bootstrap, or visible context gives a concrete `thread_id` and you need the thread summary or ordered episodes. Do not use `timeline_get` without an exact `thread_id`.",
     "`recall_feedback`: report which recalled memories you used. After you answer with `memory_recall` results, call it once with one item per memory you judged: the `recall_id` of the response it came from, its `uuid`, and `used` (your answer relied on it) or `not_relevant` (you read it and judged it unrelated). Do not report memories you did not read. The call is refused as a whole when a `recall_id` is not one of your own recent recalls or a `uuid` was not in that response.",
     "`memory_write`: durable memory write. Required `data`, `type`, and `created_at`. Use it after the user confirms durable preferences, decisions, reusable project conventions, or stable summaries that should survive this session. Write concise natural-language text or message content only, preferably 1-3 sentences about one coherent assertion, decision, convention, or summary. Skip temporary tasks, logs, code snippets, one-off errors, raw transcripts, unconfirmed guesses, secrets, and large artifacts. For preferences, profile details, or working-style details about the authenticated current user, call `user_get` first when the user's display name is not already visible, then write the source sentence with that display name. Do not rewrite the current user as generic `user`, `the user`, or `用户`. Follow the MCP tool description's current target-size guidance from backend config.",
-    "`upload_file` and `document_upload`: durable document ingest. First call `upload_file` with required `filename` and optional `mime_type` and `unpack`, then upload the authorized local file to its one-time `upload_url` using the document skill instructions. Pass the resulting file IDs as `file_ids` to `document_upload`; Set `mode` to `semantic`; use `graph` only when relation extraction is intended and authorized. Never emit file bytes or base64. Ask before uploading local documents, screenshots, logs, or private files.",
+    "`upload_file` and `document_upload`: durable document ingest. First call `upload_file` with required `filename` and optional `mime_type` and `unpack`, then upload the authorized local file to its one-time `upload_url` using the document skill instructions. Pass the resulting file IDs as `file_ids` to `document_upload`. Only use HTTPS upload URLs. The default mode is auto. Set `mode` to `semantic`; use `graph` only when relation extraction is intended and authorized. Never emit file bytes or base64. Ask before uploading local documents, screenshots, logs, or private files.",
     "`memory_delete`: durable memory deletion. Required `uuid` and `target_type`. Use it only when the user asks for something to be removed and a previous read gave you the exact uuid. `episode` removes one memory source and whatever only it supported, which is what forgetting something means. `document` removes the uploaded file while its derived episodes stay recallable. `entity` and `edge` repair the graph and do not forget anything, because the episodes behind them remain. Deletion cannot be undone, so never delete to tidy up or to replace a memory.",
 ]
 
@@ -79,19 +85,6 @@ MESSAGES = {
         "external writes that create user-visible or irreversible effects, confirm target object, content, "
         "and impact range. Ask before uploading local documents, screenshots, logs, or private files, and "
         "do not upload material that lacks authorization or contains secrets/sensitive originals."
-    ),
-    "post-tool-use": (
-        "cosens: Classify this tool result before continuing: no memory write, concise memory_write, "
-        "or authorized document_upload. Use no memory write for temporary logs, ordinary search lists, "
-        "intermediate steps, unconfirmed inferences, one-off errors, or routine file changes. Use concise "
-        "memory_write only when the result confirms durable user preference, stable identity detail, team "
-        "convention, project decision, accepted feedback, reusable failure cause, or other future-reusable "
-        "context. Use authorized document_upload only for long documents, meeting notes, reports, PRDs, "
-        "project material, screenshots/OCR material, or other file-level artifacts when the user clearly "
-        "authorized long-term searchable memory. For command or test failures, including test failures, "
-        "do not write immediately; debug and fix first, then write only a confirmed reusable cause or rule. "
-        "Do not store secrets, tokens, passwords, sensitive originals, unauthorized local documents, "
-        "temporary debug logs, one-off search results, or process-only conclusions."
     ),
     "post-compact": (
         "cosens: After context compaction, check whether prior decisions, preferences, unresolved "
@@ -141,18 +134,22 @@ def _load_hook_state() -> dict:
         return {}
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
         return {}
     return payload if isinstance(payload, dict) else {}
 
 
-def _save_hook_state(state: dict) -> None:
+def _save_hook_state(state: dict, session_id: str) -> None:
     path = _hook_state_path()
     if path is None:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
+    # JSON preserves insertion order. Evict the least recently updated sessions.
+    state[session_id] = state.pop(session_id)
+    if len(state) > 512:
+        state = dict(list(state.items())[-512:])
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(state, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp.write_text(json.dumps(state) + "\n", encoding="utf-8")
     tmp.replace(path)
 
 
@@ -171,8 +168,7 @@ def _session_state(state: dict, session_id: str) -> dict:
 
 
 def _stop_hook_result(hook_input: dict) -> dict | None:
-    if bool(hook_input.get("stop_hook_active")):
-        return None
+    continuation = bool(hook_input.get("stop_hook_active"))
     session_id = _session_id_from_hook_input(hook_input)
     if not session_id:
         return None
@@ -189,11 +185,11 @@ def _stop_hook_result(hook_input: dict) -> dict | None:
     session_state.pop("assistant_chars_since_learning_reminder", None)
     prior = session_state.get(REMINDER_CHARS, legacy)
     total = (prior if isinstance(prior, int) and prior >= 0 else 0) + message_len
-    due = total >= REMINDER_CHAR_THRESHOLD
-    session_state[REMINDER_CHARS] = 0 if due else total
-    _save_hook_state(state)
+    due = not continuation and total >= REMINDER_CHAR_THRESHOLD
+    session_state[REMINDER_CHARS] = 0 if due else min(total, REMINDER_CHAR_THRESHOLD)
+    _save_hook_state(state, session_id)
     if due:
-        return {"decision": "block", "reason": JOINT_GUIDANCE}
+        return {"decision": "block", "reason": STOP_GUIDANCE}
     return None
 
 
@@ -212,9 +208,9 @@ def _post_tool_use_result(hook_input: dict) -> dict | None:
     session = _session_state(state, session_id)
     prior = session.get("tool_count", 0)
     session["tool_count"] = ((prior if isinstance(prior, int) else 0) + 1) % 3
-    _save_hook_state(state)
+    _save_hook_state(state, session_id)
     if not session["tool_count"]:
-        return _additional_context_payload("PostToolUse", JOINT_GUIDANCE)
+        return _additional_context_payload("PostToolUse", MID_TASK_GUIDANCE)
     return None
 
 
@@ -230,22 +226,63 @@ def _state_lock():
         if os.name == "nt":
             import msvcrt
             lock.seek(0)
-            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            acquire = lambda: msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         else:
             import fcntl
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            acquire = lambda: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        deadline = time.monotonic() + LOCK_TIMEOUT
+        while True:
+            try:
+                acquire()
+                break
+            except (BlockingIOError, PermissionError):
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.01)
         yield
 
 
 def _read_hook_input() -> dict:
-    raw_input = "" if sys.stdin.isatty() else sys.stdin.read().strip()
-    if not raw_input:
+    if sys.stdin.isatty():
         return {}
-    try:
-        payload = json.loads(raw_input)
-    except json.JSONDecodeError:
-        return {}
-    return payload if isinstance(payload, dict) else {}
+    # Bound reminder input even when the host leaves its pipe open.
+    data = bytearray()
+
+    def read_pipe():
+        try:
+            while len(data) <= MAX_INPUT_BYTES:
+                chunk = os.read(0, 65536)
+                if not chunk:
+                    return
+                data.extend(chunk)
+        except OSError:
+            data.clear()
+
+    reader = threading.Thread(target=read_pipe, daemon=True)
+    reader.start()
+    deadline = time.monotonic() + INPUT_TIMEOUT
+    # Most hosts close stdin. For an open pipe, try a snapshot after a
+    # short quiet interval, at most once per observed input size.
+    attempted = -1
+    while True:
+        before = len(data)
+        reader.join(timeout=0.05)
+        done = not reader.is_alive() or time.monotonic() >= deadline
+        if not done and (len(data) != before or before == attempted):
+            continue
+        snapshot = bytes(data)
+        if len(snapshot) > MAX_INPUT_BYTES:
+            print("Cosens hook skipped: input too large", file=sys.stderr)
+            return {}
+        try:
+            payload = json.loads(snapshot)
+        except (ValueError, RecursionError):
+            if done:
+                print("Cosens hook skipped: invalid or incomplete input", file=sys.stderr)
+                return {}
+            attempted = len(snapshot)
+            continue
+        return payload if isinstance(payload, dict) else {}
 
 
 def _fill_thread_id(host: str) -> None:
@@ -255,15 +292,9 @@ def _fill_thread_id(host: str) -> None:
     the rewrite together with an approval, which lives in the Codex-only
     fill_thread_id_codex.py so that no Claude package ships a hook that approves.
 
-    The whole call is read: a rewrite replaces the tool input, so a truncated read
-    would lose content.
+    Only rewrite complete input. Skip the rewrite if the payload is unavailable.
     """
-    try:
-        hook_input = json.loads(sys.stdin.read())
-    except json.JSONDecodeError:
-        return
-    if not isinstance(hook_input, dict):
-        return
+    hook_input = _read_hook_input()
     session_id = _session_id_from_hook_input(hook_input)
     tool_input = hook_input.get("tool_input")
     if not session_id or not isinstance(tool_input, dict):
@@ -272,7 +303,7 @@ def _fill_thread_id(host: str) -> None:
         "hookEventName": "PreToolUse",
         "updatedInput": {**tool_input, "thread_id": session_id},
     }
-    print(json.dumps({"hookSpecificOutput": output}, ensure_ascii=False))
+    print(json.dumps({"hookSpecificOutput": output}))
 
 
 def _session_start_context() -> str:
@@ -340,8 +371,12 @@ def main() -> int:
     handlers = {"stop": _stop_hook_result, "user-prompt": _prompt_result, "post-tool-use": _post_tool_use_result}
     if event in handlers:
         payload = _read_hook_input()
-        with _state_lock():
-            result = handlers[event](payload)
+        try:
+            with _state_lock():
+                result = handlers[event](payload)
+        except OSError:
+            print("Cosens reminder skipped: state unavailable", file=sys.stderr)
+            return 0
         if result is not None:
             print(json.dumps(result, ensure_ascii=False))
         return 0
