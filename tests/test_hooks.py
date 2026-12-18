@@ -66,3 +66,9 @@ class FillThreadId(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class EdgeCases(unittest.TestCase):
+    def test_unicode_in_rewrite(self):
+        payload = {'session_id':'\ud800', 'tool_input':{'data':'正文'}}
+        for out in (run_codex(payload), run('fill-thread-id','claude',payload)):
+            self.assertEqual(out['hookSpecificOutput']['updatedInput']['data'], '正文')

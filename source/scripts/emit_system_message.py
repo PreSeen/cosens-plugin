@@ -46,7 +46,7 @@ COMMON_TOOL_GUIDE_LINES = [
     "`timeline_get`: exact `thread_id` timeline drilldown. Use it when recall, bootstrap, or visible context gives a concrete `thread_id` and you need the thread summary or ordered episodes. Do not use `timeline_get` without an exact `thread_id`.",
     "`recall_feedback`: report which recalled memories you used. After you answer with `memory_recall` results, call it once with one item per memory you judged: the `recall_id` of the response it came from, its `uuid`, and `used` (your answer relied on it) or `not_relevant` (you read it and judged it unrelated). Do not report memories you did not read. The call is refused as a whole when a `recall_id` is not one of your own recent recalls or a `uuid` was not in that response.",
     "`memory_write`: durable memory write. Required `data`, `type`, and `created_at`. Use it after the user confirms durable preferences, decisions, reusable project conventions, or stable summaries that should survive this session. Write concise natural-language text or message content only, preferably 1-3 sentences about one coherent assertion, decision, convention, or summary. Skip temporary tasks, logs, code snippets, one-off errors, raw transcripts, unconfirmed guesses, secrets, and large artifacts. For preferences, profile details, or working-style details about the authenticated current user, call `user_get` first when the user's display name is not already visible, then write the source sentence with that display name. Do not rewrite the current user as generic `user`, `the user`, or `用户`. Follow the MCP tool description's current target-size guidance from backend config.",
-    "`upload_file` and `document_upload`: durable document ingest. First call `upload_file` with required `filename` and optional `mime_type` and `unpack`, then upload the authorized local file to its one-time `upload_url` using the document skill instructions. Pass the resulting file IDs as `file_ids` to `document_upload`; Set `mode` to `semantic`; use `graph` only when relation extraction is intended and authorized. Never emit file bytes or base64. Ask before uploading local documents, screenshots, logs, or private files.",
+    "`upload_file` and `document_upload`: durable document ingest. First call `upload_file` with required `filename` and optional `mime_type` and `unpack`, then upload the authorized local file to its one-time `upload_url` using the document skill instructions. Pass the resulting file IDs as `file_ids` to `document_upload`. Only use HTTPS upload URLs. The default mode is auto. Set `mode` to `semantic`; use `graph` only when relation extraction is intended and authorized. Never emit file bytes or base64. Ask before uploading local documents, screenshots, logs, or private files.",
     "`memory_delete`: durable memory deletion. Required `uuid` and `target_type`. Use it only when the user asks for something to be removed and a previous read gave you the exact uuid. `episode` removes one memory source and whatever only it supported, which is what forgetting something means. `document` removes the uploaded file while its derived episodes stay recallable. `entity` and `edge` repair the graph and do not forget anything, because the episodes behind them remain. Deletion cannot be undone, so never delete to tidy up or to replace a memory.",
 ]
 
@@ -246,32 +246,40 @@ def _read_hook_input() -> dict:
     if sys.stdin.isatty():
         return {}
     # Bound reminder input even when the host leaves its pipe open.
-    result = {}
+    data = bytearray()
 
     def read_pipe():
-        data = bytearray()
         try:
             while len(data) <= MAX_INPUT_BYTES:
                 chunk = os.read(0, 65536)
                 if not chunk:
                     return
                 data.extend(chunk)
-                if len(data) > MAX_INPUT_BYTES or not chunk.rstrip().endswith(b"}"):
-                    continue
-                try:
-                    payload = json.loads(data)
-                except json.JSONDecodeError:
-                    continue
-                if isinstance(payload, dict):
-                    result.update(payload)
-                return
-        except (OSError, ValueError, RecursionError):
-            return
+        except OSError:
+            data.clear()
 
     reader = threading.Thread(target=read_pipe, daemon=True)
     reader.start()
-    reader.join(timeout=INPUT_TIMEOUT)
-    return {} if reader.is_alive() else result
+    deadline = time.monotonic() + INPUT_TIMEOUT
+    # Most hosts close stdin. For an open pipe, try a snapshot after a
+    # short quiet interval. Double the size between speculative parses.
+    next_size = 1
+    while True:
+        reader.join(timeout=0.05)
+        done = not reader.is_alive() or time.monotonic() >= deadline
+        if not done and len(data) < next_size:
+            continue
+        snapshot = bytes(data)
+        if len(snapshot) > MAX_INPUT_BYTES:
+            return {}
+        try:
+            payload = json.loads(snapshot)
+        except (ValueError, RecursionError):
+            if done:
+                return {}
+            next_size = max(1, len(snapshot) * 2)
+            continue
+        return payload if isinstance(payload, dict) else {}
 
 
 def _fill_thread_id(host: str) -> None:
@@ -292,7 +300,7 @@ def _fill_thread_id(host: str) -> None:
         "hookEventName": "PreToolUse",
         "updatedInput": {**tool_input, "thread_id": session_id},
     }
-    print(json.dumps({"hookSpecificOutput": output}, ensure_ascii=False))
+    print(json.dumps({"hookSpecificOutput": output}))
 
 
 def _session_start_context() -> str:

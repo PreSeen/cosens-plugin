@@ -1,5 +1,5 @@
 {
-  "description": "Cosens hooks for Claude Code: session-start memory bootstrap, pre-compaction durable-memory preservation, and stop-time memory hygiene.",
+  "description": "Cosens memory bootstrap, memory thread IDs, compaction, and combined memory and learning checks on follow-ups, every third tool result and 5,000 assistant characters.",
   "hooks": {
     "PreToolUse": [
       {
