@@ -13,7 +13,7 @@ You need a CoSens account: [request access](https://cosens.ai/request-access/). 
 ## What is sent to CoSens
 
 {{HOOKS}}
-Data reaches CoSens only through tool calls your agent makes: the questions it recalls with, the notes you confirm, documents you authorize it to upload, and the files of a delivery you confirm for Recipe learning. Recipe learning may search the web. Uploading a local document runs a `curl` command written in the plugin's own skill text, which fills in only the file you authorized and the one-time `upload_url` that `document_upload` returns.
+Data reaches CoSens only through tool calls your agent makes: the questions it recalls with, the notes you confirm, documents you authorize it to upload, and the files of a delivery you confirm for Recipe learning. Recipe learning may search the web. Uploading a local document runs a `curl` command written in the plugin's own skill text, which fills in only the file you authorized and the one-time `upload_url` that `upload_file` returns.
 
 See the [Privacy Policy](https://cosens.ai/privacy/), including how content is used for model training and how to delete your data.
 
@@ -21,8 +21,8 @@ See the [Privacy Policy](https://cosens.ai/privacy/), including how content is u
 
 The CoSens MCP server's tools read and change data in your own CoSens account. They never send messages, publish anything, make payments, or change who has access to your account.
 
-- Read: `user_get`, `memory_recall`, `memory_get`, `timeline_get`, `rsi_recipe_list`, `rsi_recipe_get`, `rsi_execution_list`, `rsi_execution_get`, `rsi_rubrics_get`.
-- Write: `memory_write` saves a note, `document_upload` uploads a file you authorize, `rsi_recipe_create` and `rsi_recipe_test` create and test a Recipe, `rsi_execution_create`, `rsi_execution_append_evidence` and `rsi_execution_clarification_answer` start and feed a Recipe run, `recall_feedback` records whether a recall helped.
+- Read: `user_get`, `memory_recall`, `memory_get`, `timeline_get`, `rsi_recipe_list`, `rsi_recipe_get`, `rsi_execution_list`, `rsi_execution_get`.
+- Write: `memory_write` saves a note, `upload_file` uploads a file you authorize, `document_upload` ingests it, `rsi_recipe_create` creates a Recipe, `rsi_execution_create`, `rsi_execution_append_evidence` and `rsi_execution_clarification_answer` start and feed a Recipe run, `recall_feedback` records whether a recall helped.
 - Delete: `memory_delete` permanently removes one memory, document, entity or edge in your account, and `rsi_execution_cancel` stops a queued or running Recipe run. The skills tell the agent to use them only when you ask, and deletion cannot be undone.
 
 ## Troubleshooting
