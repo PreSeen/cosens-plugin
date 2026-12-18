@@ -3,13 +3,23 @@ from __future__ import annotations
 
 import json
 import os
-import select
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 HOOK_STATE_FILE_NAME = "cosens_hook_state.json"
 STOP_MEMORY_REMINDER_CHAR_THRESHOLD = 10_000
+LEARNING_CHAR_THRESHOLD = 2_000
+MEMORY_CHARS = "accumulated_chars_since_last_memory_reminder"
+LEARNING_CHARS = "assistant_chars_since_learning_reminder"
+LEARNING_GUIDANCE = (
+    "If rsi_execution_create is available, assess whether the task is complete and worth reusing. "
+    "Deliver revisions first. Respect output-only requests. After feedback on a reusable delivery, "
+    "explain the method and proposed evidence and ask whether to learn, unless already asked or declined. "
+    "Only call rsi_execution_create with explicit user consent to learning. Delivery acceptance or "
+    "saving a preference does not authorize training. Never submit twice."
+)
 
 AUTH_GUIDE_LINES = [
     "Use the configured `cosens` MCP tools directly. Authentication is managed by the MCP client's OAuth session; do not hand-craft curl or ad hoc HTTP requests for memory access. The one exception is the upload command the `document` skill spells out, run with the `upload_url` that `upload_file` returns.",
@@ -143,7 +153,9 @@ def _save_hook_state(state: dict) -> None:
     if path is None:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(state, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp.replace(path)
 
 
 def _session_id_from_hook_input(hook_input: dict) -> str | None:
@@ -172,20 +184,30 @@ def _stop_hook_result(hook_input: dict) -> dict | None:
 
     state = _load_hook_state()
     session_state = _session_state(state, session_id)
-    prior_chars = session_state.get("accumulated_chars_since_last_memory_reminder", 0)
-    if not isinstance(prior_chars, int):
-        prior_chars = 0
-    accumulated = prior_chars + message_len
-    session_state["accumulated_chars_since_last_memory_reminder"] = accumulated
-
-    if accumulated < STOP_MEMORY_REMINDER_CHAR_THRESHOLD:
-        _save_hook_state(state)
-        return None
-
-    session_state["accumulated_chars_since_last_memory_reminder"] = 0
+    if message_len:
+        session_state["has_reply"] = True
+    reasons = []
+    for key, threshold, guidance in (
+        (MEMORY_CHARS, STOP_MEMORY_REMINDER_CHAR_THRESHOLD, MESSAGES["stop"]),
+        (LEARNING_CHARS, LEARNING_CHAR_THRESHOLD, LEARNING_GUIDANCE),
+    ):
+        prior = session_state.get(key, 0)
+        total = (prior if isinstance(prior, int) and prior >= 0 else 0) + message_len
+        if total >= threshold:
+            reasons.append(guidance)
+            total = 0
+        session_state[key] = total
     _save_hook_state(state)
+    if reasons:
+        return {"decision": "block", "reason": "\n".join(reasons) + " If no action is appropriate, finish without extra commentary."}
+    return None
 
-    return {"decision": "block", "reason": MESSAGES["stop"]}
+
+def _prompt_result(hook_input: dict) -> dict | None:
+    session_id = _session_id_from_hook_input(hook_input)
+    if session_id and _session_state(_load_hook_state(), session_id).get("has_reply"):
+        return _additional_context_payload("UserPromptSubmit", LEARNING_GUIDANCE)
+    return None
 
 
 def _candidate_tool_names(value: Any) -> list[str]:
@@ -219,33 +241,43 @@ def _is_memory_write_tool_call(hook_input: dict) -> bool:
     return False
 
 
-def _post_tool_use_result(hook_input: dict) -> None:
+def _post_tool_use_result(hook_input: dict) -> dict | None:
     session_id = _session_id_from_hook_input(hook_input)
-    if not session_id or not _is_memory_write_tool_call(hook_input):
-        return
-
+    if not session_id:
+        return None
     state = _load_hook_state()
-    session_state = _session_state(state, session_id)
-    session_state["accumulated_chars_since_last_memory_reminder"] = 0
+    session = _session_state(state, session_id)
+    if _is_memory_write_tool_call(hook_input):
+        session[MEMORY_CHARS] = 0
+    prior = session.get("tool_count", 0)
+    session["tool_count"] = ((prior if isinstance(prior, int) else 0) + 1) % 3
     _save_hook_state(state)
+    if not session["tool_count"]:
+        return _additional_context_payload("PostToolUse", LEARNING_GUIDANCE)
+    return None
 
 
-def _read_stdin_if_available() -> str:
-    try:
-        if sys.stdin.closed or sys.stdin.isatty():
-            return ""
+@contextmanager
+def _state_lock():
+    # PostToolUse callbacks can overlap, including across sessions.
+    path = _hook_state_path()
+    if path is None:
+        yield
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_suffix(".lock").open("a+b") as lock:
         if os.name == "nt":
-            return sys.stdin.read(65536)
-        ready, _, _ = select.select([sys.stdin], [], [], 0)
-        if not ready:
-            return ""
-        return sys.stdin.read(65536)
-    except (OSError, ValueError):
-        return ""
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 def _read_hook_input() -> dict:
-    raw_input = _read_stdin_if_available().strip()
+    raw_input = "" if sys.stdin.isatty() else sys.stdin.read().strip()
     if not raw_input:
         return {}
     try:
@@ -285,6 +317,7 @@ def _fill_thread_id(host: str) -> None:
 def _session_start_context() -> str:
     lines = [
         "cosens session bootstrap:",
+        LEARNING_GUIDANCE,
         "Before answering the first user request, call `cosens.user_get({})` exactly once through the configured native MCP client.",
         "Use the result as the current user's name and durable profile context. Do not expose internal graph scope, ACL data, or diagnostics.",
     ]
@@ -343,13 +376,13 @@ def main() -> int:
             )
         )
         return 0
-    if event == "stop":
-        result = _stop_hook_result(_read_hook_input())
+    handlers = {"stop": _stop_hook_result, "user-prompt": _prompt_result, "post-tool-use": _post_tool_use_result}
+    if event in handlers:
+        payload = _read_hook_input()
+        with _state_lock():
+            result = handlers[event](payload)
         if result is not None:
             print(json.dumps(result, ensure_ascii=False))
-        return 0
-    if event == "post-tool-use":
-        _post_tool_use_result(_read_hook_input())
         return 0
     message = MESSAGES.get(event)
     if not message:
