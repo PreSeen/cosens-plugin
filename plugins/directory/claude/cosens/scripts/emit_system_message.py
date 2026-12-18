@@ -9,16 +9,23 @@ from pathlib import Path
 from typing import Any
 
 HOOK_STATE_FILE_NAME = "cosens_hook_state.json"
-STOP_MEMORY_REMINDER_CHAR_THRESHOLD = 10_000
-LEARNING_CHAR_THRESHOLD = 2_000
-MEMORY_CHARS = "accumulated_chars_since_last_memory_reminder"
-LEARNING_CHARS = "assistant_chars_since_learning_reminder"
+REMINDER_CHAR_THRESHOLD = 5_000
+REMINDER_CHARS = "assistant_chars_since_reminder"
 LEARNING_GUIDANCE = (
     "If rsi_execution_create is available, assess whether the task is complete and worth reusing. "
     "Deliver revisions first. Respect output-only requests. After feedback on a reusable delivery, "
     "explain the method and proposed evidence and ask whether to learn, unless already asked or declined. "
     "Only call rsi_execution_create with explicit user consent to learning. Delivery acceptance or "
     "saving a preference does not authorize training. Never submit twice."
+)
+
+JOINT_GUIDANCE = (
+    LEARNING_GUIDANCE
+    + " When revising a deliverable, even for a future format, output the full revision. "
+    "Do not call memory_write for revisions unless explicitly asked to save a memory. "
+    "Otherwise save only confirmed durable facts, preferences or decisions. "
+    "Respect refusals and skip sensitive, temporary or duplicate information. "
+    "If no action is appropriate, finish without extra commentary."
 )
 
 AUTH_GUIDE_LINES = [
@@ -100,15 +107,6 @@ MESSAGES = {
         "sent to memory_write. If nothing durable needs to be saved, continue normally without calling "
         "memory_write."
     ),
-    "stop": (
-        "cosens: Before finishing, check whether any confirmed durable information has appeared "
-        "since the last memory_write call, including user preferences, stable personal assertions, decisions, "
-        "reusable conventions, accepted project rules, long-term context, or a concise confirmed continuation "
-        "point for incomplete work. If yes, call memory_write now. Skip temporary tasks, logs, code snippets, "
-        "one-off errors, unconfirmed guesses, sensitive originals, secrets/tokens, unauthorized documents, "
-        "and duplicate memories. If nothing durable needs to be saved, finish normally without calling "
-        "memory_write."
-    ),
 }
 
 
@@ -186,59 +184,24 @@ def _stop_hook_result(hook_input: dict) -> dict | None:
     session_state = _session_state(state, session_id)
     if message_len:
         session_state["has_reply"] = True
-    reasons = []
-    for key, threshold, guidance in (
-        (MEMORY_CHARS, STOP_MEMORY_REMINDER_CHAR_THRESHOLD, MESSAGES["stop"]),
-        (LEARNING_CHARS, LEARNING_CHAR_THRESHOLD, LEARNING_GUIDANCE),
-    ):
-        prior = session_state.get(key, 0)
-        total = (prior if isinstance(prior, int) and prior >= 0 else 0) + message_len
-        if total >= threshold:
-            reasons.append(guidance)
-            total = 0
-        session_state[key] = total
+    # Carry forward one previous counter on upgrade, never sum overlapping histories.
+    legacy = session_state.pop("accumulated_chars_since_last_memory_reminder", 0)
+    session_state.pop("assistant_chars_since_learning_reminder", None)
+    prior = session_state.get(REMINDER_CHARS, legacy)
+    total = (prior if isinstance(prior, int) and prior >= 0 else 0) + message_len
+    due = total >= REMINDER_CHAR_THRESHOLD
+    session_state[REMINDER_CHARS] = 0 if due else total
     _save_hook_state(state)
-    if reasons:
-        return {"decision": "block", "reason": "\n".join(reasons) + " If no action is appropriate, finish without extra commentary."}
+    if due:
+        return {"decision": "block", "reason": JOINT_GUIDANCE}
     return None
 
 
 def _prompt_result(hook_input: dict) -> dict | None:
     session_id = _session_id_from_hook_input(hook_input)
     if session_id and _session_state(_load_hook_state(), session_id).get("has_reply"):
-        return _additional_context_payload("UserPromptSubmit", LEARNING_GUIDANCE)
+        return _additional_context_payload("UserPromptSubmit", JOINT_GUIDANCE)
     return None
-
-
-def _candidate_tool_names(value: Any) -> list[str]:
-    names: list[str] = []
-    if isinstance(value, str):
-        tool_name = value.strip()
-        if tool_name:
-            names.append(tool_name)
-        return names
-    if not isinstance(value, dict):
-        return names
-
-    for key in ("tool_name", "tool", "name"):
-        raw = value.get(key)
-        if isinstance(raw, str) and raw.strip():
-            names.append(raw.strip())
-    for key in ("tool_call", "tool_result", "call", "result"):
-        names.extend(_candidate_tool_names(value.get(key)))
-    return names
-
-
-def _is_memory_write_tool_call(hook_input: dict) -> bool:
-    for tool_name in _candidate_tool_names(hook_input):
-        normalized = tool_name.rsplit("/", 1)[-1]
-        if (
-            normalized == "memory_write"
-            or normalized.endswith(".memory_write")
-            or normalized.endswith("__memory_write")
-        ):
-            return True
-    return False
 
 
 def _post_tool_use_result(hook_input: dict) -> dict | None:
@@ -247,13 +210,11 @@ def _post_tool_use_result(hook_input: dict) -> dict | None:
         return None
     state = _load_hook_state()
     session = _session_state(state, session_id)
-    if _is_memory_write_tool_call(hook_input):
-        session[MEMORY_CHARS] = 0
     prior = session.get("tool_count", 0)
     session["tool_count"] = ((prior if isinstance(prior, int) else 0) + 1) % 3
     _save_hook_state(state)
     if not session["tool_count"]:
-        return _additional_context_payload("PostToolUse", LEARNING_GUIDANCE)
+        return _additional_context_payload("PostToolUse", JOINT_GUIDANCE)
     return None
 
 

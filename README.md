@@ -54,7 +54,7 @@ codex plugin add cosens@cosens-plugin
 codex mcp login cosens
 ```
 
-each session counts completed assistant characters. At 2,000 characters the Stop hook requests one more check, which may cost an additional model turn. User follow-ups and every third tool result also prompt a check. Memory has a separate 10,000-character counter. A memory write resets only that counter. Simultaneous Stop checks share a single continuation and do not recursively block it. The hooks store counters and session state, never message text. An invitation is a model decision. Only explicit learning consent authorizes submission.
+Each session uses one counter for completed assistant output. At 5,000 Unicode characters, Stop resets the counter and prompts one combined memory and learning check. This can add a model turn. The continuation cannot recursively block itself. User follow-ups and every third tool result also prompt both checks. These events, memory writes and learning submissions leave the character count unchanged. Hooks store counters and session state without message text. The agent decides whether to save durable information or invite learning. Only explicit learning consent authorizes training.
 
 Clients without hooks rely on tool descriptions and the workflow skill. They cannot count unseen conversation text.
 
