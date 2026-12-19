@@ -32,6 +32,8 @@ class Reminders(unittest.TestCase):
         stop = lambda n, **kw: self.hook('stop', last_assistant_message='😀' * n, **kw)
         self.assertFalse(stop(2000))
         self.assert_joint(self.hook('user-prompt')['hookSpecificOutput']['additionalContext'])
+        for _ in range(3):
+            self.assertFalse(self.hook('post-tool-use'))
         self.assertFalse(stop(2999))
         self.assertFalse(stop(1, session='b'))
         self.assertFalse(stop(1, stop_hook_active=True))

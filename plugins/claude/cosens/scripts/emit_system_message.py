@@ -30,7 +30,6 @@ JOINT_GUIDANCE = (
     "Respect refusals and skip sensitive, temporary or duplicate information. "
 )
 STOP_GUIDANCE = JOINT_GUIDANCE + "If the task is complete and no action is appropriate, finish without extra commentary."
-MID_TASK_GUIDANCE = JOINT_GUIDANCE + "Continue the current task when no action is appropriate."
 
 AUTH_GUIDE_LINES = [
     "Use the configured `cosens` MCP tools directly. Authentication is managed by the MCP client's OAuth session; do not hand-craft curl or ad hoc HTTP requests for memory access. The one exception is the upload command the `document` skill spells out, run with the `upload_url` that `upload_file` returns.",
@@ -176,6 +175,7 @@ def _stop_hook_result(hook_input: dict) -> dict | None:
 
     state = _load_hook_state()
     session_state = _session_state(state, session_id)
+    session_state.pop("tool_count", None)
     if message_len:
         session_state["has_reply"] = True
     # Carry forward one previous counter on upgrade, never sum overlapping histories.
