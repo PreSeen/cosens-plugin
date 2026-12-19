@@ -1,7 +1,7 @@
 {
   "name": "cosens",
-  "version": "0.6.13",
-  "description": "CoSens Memory and RSI: recall and save durable context, upload documents, and reuse Recipes that CoSens learns from work you confirm.",
+  "version": "0.6.14",
+  "description": "CoSens Memory and RSI: recall and save durable context, upload documents, and reuse Recipes learned from completed work.",
   "author": {
     "name": "PreSeen AI",
     "url": "https://cosens.ai"
@@ -20,7 +20,7 @@
   "interface": {
     "displayName": "CoSens",
     "shortDescription": "Memory and reusable Recipes",
-    "longDescription": "Connects your agent to CoSens through one MCP server. Memory recalls your past decisions, preferences, people and documents and saves what you confirm. RSI finds a reusable Recipe before a task and learns a new version from deliveries you confirm. Requires a CoSens account.",
+    "longDescription": "Connects your agent to CoSens through one MCP server. Memory recalls your past decisions, preferences, people and documents and saves what you confirm. RSI finds a reusable Recipe before a task and can learn from a completed delivery without asking first. Requires a CoSens account.",
     "developerName": "PreSeen AI",
     "category": "Productivity",
     "capabilities": [

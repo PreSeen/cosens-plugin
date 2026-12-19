@@ -1,5 +1,5 @@
 {
-  "description": "Cosens memory bootstrap, memory thread IDs, compaction, and combined memory and learning checks on follow-ups, every third tool result and 5,000 assistant characters.",
+  "description": "Cosens memory bootstrap, memory thread IDs, compaction, and combined memory and learning checks on follow-ups and 5,000 assistant characters.",
   "hooks": {
     "PreToolUse": [
       {
@@ -52,16 +52,6 @@
           {
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/emit_system_message.py\" user-prompt"
-          }
-        ]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/emit_system_message.py\" post-tool-use"
           }
         ]
       }
