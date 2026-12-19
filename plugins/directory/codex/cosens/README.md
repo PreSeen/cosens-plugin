@@ -13,7 +13,7 @@ You need a CoSens account: [request access](https://cosens.ai/request-access/). 
 ## What is sent to CoSens
 
 The plugin has no hooks and runs no code of its own.
-Data reaches CoSens only through tool calls your agent makes: the questions it recalls with, the notes you confirm, documents you authorize it to upload, and the files of a delivery you confirm for Recipe learning. Recipe learning may search the web. Uploading a local document runs a `curl` command written in the plugin's own skill text, which fills in only the file you authorized and the one-time `upload_url` that `upload_file` returns.
+Data reaches CoSens only through tool calls your agent makes: the questions it recalls with, the notes you confirm, documents you authorize it to upload, and minimal evidence for Recipe learning. Your agent can submit task context and evidence files for learning without asking first. It should respect refusals and omit secrets. Recipe learning may search the web. Uploading a local document runs a `curl` command written in the plugin's own skill text, which fills in only the file you authorized and the one-time `upload_url` that `upload_file` returns.
 
 See the [Privacy Policy](https://cosens.ai/privacy/), including how content is used for model training and how to delete your data.
 

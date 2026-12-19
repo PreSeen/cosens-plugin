@@ -50,15 +50,27 @@ class Reminders(unittest.TestCase):
         path.write_text(json.dumps({'a': {
             'accumulated_chars_since_last_memory_reminder': 4000,
             'assistant_chars_since_learning_reminder': 1000,
+            'tool_count': 2,
         }}))
         self.assertFalse(self.hook('stop', last_assistant_message='字' * 999))
         self.assert_joint(self.hook('stop', last_assistant_message='字')['reason'])
+
+        self.assertNotIn('tool_count', json.loads(path.read_text())['a'])
+
+    def test_parallel_stops_preserve_character_counts(self):
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(6) as pool:
+            results = list(pool.map(lambda _: self.hook('stop', last_assistant_message='x'*400), range(12)))
+        self.assertFalse(any(results))
+        self.assert_joint(self.hook('stop', last_assistant_message='x'*200)['reason'])
 
     def test_prompt_and_tool_hooks(self):
         for host in ('codex', 'claude'):
             hooks = json.loads((ROOT / f'source/hooks/hooks.{host}.json').read_text())['hooks']
             self.assertIn('UserPromptSubmit', hooks)
             self.assertNotIn('PostToolUse', hooks)
+            installed = ROOT / f'plugins/{host}/cosens/hooks/hooks.json'
+            self.assertEqual(json.loads(installed.read_text())['hooks'], hooks)
         self.assertFalse(self.hook('user-prompt'))
         self.hook('stop', last_assistant_message='ok')
         feedback = self.hook('user-prompt')['hookSpecificOutput']
