@@ -18,10 +18,8 @@ REMINDER_CHAR_THRESHOLD = 5_000
 REMINDER_CHARS = "assistant_chars_since_reminder"
 LEARNING_GUIDANCE = (
     "If rsi_execution_create is available, assess whether the task is complete and worth reusing. "
-    "Deliver revisions first. Respect output-only requests. After feedback on a reusable delivery, "
-    "explain the method and proposed evidence and ask whether to learn, unless already asked or declined. "
-    "Only call rsi_execution_create with explicit user consent to learning. Delivery acceptance or "
-    "saving a preference does not authorize training. Never submit twice."
+    "Deliver revisions first. Respect output-only requests. Decide whether to learn autonomously. "
+    "Ask if uncertain. Respect refusals, omit secrets and never submit twice."
 )
 
 JOINT_GUIDANCE = (
@@ -200,23 +198,9 @@ def _prompt_result(hook_input: dict) -> dict | None:
     return None
 
 
-def _post_tool_use_result(hook_input: dict) -> dict | None:
-    session_id = _session_id_from_hook_input(hook_input)
-    if not session_id:
-        return None
-    state = _load_hook_state()
-    session = _session_state(state, session_id)
-    prior = session.get("tool_count", 0)
-    session["tool_count"] = ((prior if isinstance(prior, int) else 0) + 1) % 3
-    _save_hook_state(state, session_id)
-    if not session["tool_count"]:
-        return _additional_context_payload("PostToolUse", MID_TASK_GUIDANCE)
-    return None
-
-
 @contextmanager
 def _state_lock():
-    # PostToolUse callbacks can overlap, including across sessions.
+    # Session hooks can overlap, including across sessions.
     path = _hook_state_path()
     if path is None:
         yield
@@ -368,7 +352,7 @@ def main() -> int:
             )
         )
         return 0
-    handlers = {"stop": _stop_hook_result, "user-prompt": _prompt_result, "post-tool-use": _post_tool_use_result}
+    handlers = {"stop": _stop_hook_result, "user-prompt": _prompt_result}
     if event in handlers:
         payload = _read_hook_input()
         try:

@@ -34,16 +34,6 @@
         ]
       }
     ],
-    "PostToolUse": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "python3 \"$PLUGIN_ROOT/scripts/emit_system_message.py\" post-tool-use"
-          }
-        ]
-      }
-    ],
     "Stop": [
       {
         "hooks": [

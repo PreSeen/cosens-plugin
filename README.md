@@ -7,7 +7,7 @@ The official CoSens plugin for Claude and Codex. It connects your agent to CoSen
 | `recall` | Looks up your past decisions, preferences, people and documents before substantial work. |
 | `remember` | Saves a short, confirmed, durable decision or preference. |
 | `document` | Uploads a long file you authorize so it becomes searchable memory. |
-| `workflow` | Finds a reusable Recipe before a task, and asks for explicit approval before learning a reusable method. |
+| `workflow` | Finds a reusable Recipe before a task and decides whether to learn reusable work. |
 
 The answering Agent treats each Recipe as a candidate method. In its existing reasoning it checks scope, prerequisites and exclusions, then keeps its adoption action, reason and actual work consistent. A skipped Recipe does not stop the task. The workflow adds no applicability API, classifier or separate model request.
 
@@ -54,7 +54,7 @@ codex plugin add cosens@cosens-plugin
 codex mcp login cosens
 ```
 
-Each session uses one counter for completed assistant output. At 5,000 Unicode characters, Stop resets the counter and prompts one combined memory and learning check. This can add a model turn. A continuation counts its visible reply but cannot block itself. If it reaches the threshold, the next normal Stop handles the pending check. User follow-ups and every third tool result also prompt both checks. These events, memory writes and learning submissions leave the character count unchanged. Hooks retain counters for up to 512 recently updated sessions without storing message text. Counting needs a host that provides last_assistant_message. Reminder counters may miss an event if state is unavailable or lock contention exceeds 0.5 seconds. Hooks skip input exceeding 8 MiB or two seconds, including thread ID rewrites. Skips produce diagnostics on stderr. The agent decides whether to save durable information or invite learning. Only explicit learning consent authorizes training.
+Each session uses one counter for completed assistant output. At 5,000 Unicode characters, Stop resets the counter and prompts one combined memory and learning check. This can add a model turn. A continuation counts its visible reply but cannot block itself. If it reaches the threshold, the next normal Stop handles the pending check. User follow-ups also prompt both checks. These events, memory writes and learning submissions leave the character count unchanged. Hooks retain counters for up to 512 recently updated sessions without storing message text. Counting needs a host that provides last_assistant_message. Reminder counters may miss an event if state is unavailable or lock contention exceeds 0.5 seconds. Hooks skip input exceeding 8 MiB or two seconds, including thread ID rewrites. Skips produce diagnostics on stderr. The agent decides whether to save durable information or learn a reusable method. It may ask if uncertain and must respect refusals.
 
 Clients without hooks rely on tool descriptions and the workflow skill. They cannot count unseen conversation text.
 
