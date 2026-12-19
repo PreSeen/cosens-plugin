@@ -21,7 +21,7 @@
   "license": "Apache-2.0",
   "category": "Productivity",
   "shortDescription": "Memory and reusable Recipes",
-  "longDescription": "Connects your agent to CoSens through one MCP server. Memory recalls your past decisions, preferences, people and documents and saves what you confirm. RSI finds a reusable Recipe before a task and can learn from a completed delivery without asking again. Requires a CoSens account.",
+  "longDescription": "Connects your agent to CoSens through one MCP server. Memory recalls your past decisions, preferences, people and documents and saves what you confirm. RSI finds a reusable Recipe before a task and can learn from a completed delivery without asking first. Requires a CoSens account.",
   "defaultPrompt": [
     "Recall prior decisions for this project.",
     "Remember the durable conclusion from this task.",

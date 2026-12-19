@@ -18,7 +18,7 @@ REMINDER_CHAR_THRESHOLD = 5_000
 REMINDER_CHARS = "assistant_chars_since_reminder"
 LEARNING_GUIDANCE = (
     "If rsi_execution_create is available, assess whether the task is complete and worth reusing. "
-    "Deliver revisions first. Respect output-only requests. Decide whether to learn autonomously. Skip unfinished or rejected work. Never include files without permission. "
+    "Deliver revisions first. Respect output-only requests. Decide whether to learn autonomously. Skip unfinished or rejected work. Never include local files without permission. "
     "Ask if uncertain. Respect refusals, omit secrets and never submit twice."
 )
 
