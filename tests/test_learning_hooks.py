@@ -27,6 +27,9 @@ class Reminders(unittest.TestCase):
         self.assertIn('memory_write', text)
         self.assertIn('rsi_execution_create', text)
         self.assertIn('autonomously', text)
+        self.assertIn('Respect refusals', text)
+        self.assertIn('omit secrets', text)
+        self.assertIn('Never include files without permission', text)
 
     def test_shared_cycle_and_recursion_guard(self):
         stop = lambda n, **kw: self.hook('stop', last_assistant_message='😀' * n, **kw)

@@ -54,7 +54,7 @@ codex plugin add cosens@cosens-plugin
 codex mcp login cosens
 ```
 
-For example, after 2,000 assistant characters, a user correction prompts a joint check. Three tool results add no reminder. The counter still holds 2,000 characters, so 3,000 more trigger the next check. The Agent can save a durable preference, learn a reusable method, do both, or skip both. A reminder never submits evidence by itself.
+For example, after 2,000 assistant characters, a user correction prompts a joint check. The counter still holds 2,000 characters, so 3,000 more trigger the next check. The Agent may learn without asking first. It can save a durable preference, learn a reusable method, do both, or skip both. A reminder never submits evidence by itself.
 
 Each session uses one counter for completed assistant output. At 5,000 Unicode characters, Stop resets the counter and prompts one combined memory and learning check. This can add a model turn. A continuation counts its visible reply but cannot block itself. If it reaches the threshold, the next normal Stop handles the pending check. User follow-ups also prompt both checks. These events, memory writes and learning submissions leave the character count unchanged. Hooks retain counters for up to 512 recently updated sessions without storing message text. Counting needs a host that provides last_assistant_message. Reminder counters may miss an event if state is unavailable or lock contention exceeds 0.5 seconds. Hooks skip input exceeding 8 MiB or two seconds, including thread ID rewrites. Skips produce diagnostics on stderr. The agent decides whether to save durable information or learn a reusable method. It may ask if uncertain and must respect refusals.
 
