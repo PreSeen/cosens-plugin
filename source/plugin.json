@@ -1,7 +1,7 @@
 {
   "name": "cosens",
   "displayName": "CoSens",
-  "version": "0.6.16",
+  "version": "0.6.17",
   "description": "CoSens Memory and RSI: recall and save durable context, upload documents, and reuse Recipes learned from completed work.",
   "author": {
     "name": "PreSeen AI",
