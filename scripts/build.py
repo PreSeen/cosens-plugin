@@ -99,6 +99,7 @@ def write_plugin(dest: Path, host: str, m: dict) -> None:
         # The Codex hook approves its one rewritten call; Claude packages never ship it.
         for f in (SOURCE / "codex-scripts").glob("*.py"):
             shutil.copyfile(f, dest / "scripts" / f.name)
+        shutil.copyfile(SOURCE / "codex-assets" / "logo.svg", dest / "assets" / "logo.svg")
     shutil.copyfile(ROOT / "LICENSE", dest / "LICENSE")
     manifest_dir = dest / (".claude-plugin" if host == "claude" else ".codex-plugin")
     manifest_dir.mkdir()
@@ -140,6 +141,8 @@ def write_directory_plugin(dest: Path, host: str, m: dict) -> None:
         manifest_dir, manifest = dest / ".claude-plugin", claude_manifest(m)
     else:
         manifest_dir, manifest = dest / ".codex-plugin", codex_manifest(m)
+        # The Codex surfaces draw the logo on a dark page, so it ships on a white tile.
+        shutil.copyfile(SOURCE / "codex-assets" / "logo.svg", dest / "assets" / "logo.svg")
         del manifest["hooks"]
         review = json.loads((SOURCE / "directory" / "codex-review.json").read_text(encoding="utf-8"))
         manifest["extensions"] = {"com.openai": review}
