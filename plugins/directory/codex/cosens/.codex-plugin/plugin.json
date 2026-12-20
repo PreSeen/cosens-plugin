@@ -1,6 +1,6 @@
 {
   "name": "cosens",
-  "version": "0.6.17",
+  "version": "0.6.18",
   "description": "CoSens Memory and RSI: recall and save durable context, upload documents, and reuse Recipes learned from completed work.",
   "author": {
     "name": "PreSeen AI",
@@ -36,8 +36,8 @@
       "Remember the durable conclusion from this task.",
       "Find a Recipe for this kind of work."
     ],
-    "composerIcon": "./assets/logo.svg",
-    "logo": "./assets/logo.svg",
+    "composerIcon": "./assets/logo.png",
+    "logo": "./assets/logo.png",
     "brandColor": "#2563EB"
   },
   "extensions": {
