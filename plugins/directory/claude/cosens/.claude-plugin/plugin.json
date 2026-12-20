@@ -2,7 +2,7 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "cosens",
   "displayName": "CoSens",
-  "version": "0.6.15",
+  "version": "0.6.16",
   "description": "CoSens Memory and RSI: recall and save durable context, upload documents, and reuse Recipes learned from completed work.",
   "author": {
     "name": "PreSeen AI",
@@ -17,7 +17,7 @@
     "agent"
   ],
   "license": "Apache-2.0",
-  "icon": "./assets/logo.svg",
+  "icon": "./assets/logo.png",
   "privacyPolicyUrl": "https://cosens.ai/privacy/",
   "termsOfServiceUrl": "https://cosens.ai/terms/",
   "documentationUrl": "https://cosens.ai/docs/"
