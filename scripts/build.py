@@ -51,7 +51,6 @@ def claude_manifest(m: dict) -> dict:
         "repository": m["repository"],
         "keywords": m["keywords"],
         "license": m["license"],
-        "icon": "./assets/logo.png",
         "privacyPolicyUrl": m["privacyPolicyUrl"],
         "termsOfServiceUrl": m["termsOfServiceUrl"],
         "documentationUrl": m["homepage"],
@@ -91,7 +90,11 @@ def codex_manifest(m: dict) -> dict:
 
 
 def write_plugin(dest: Path, host: str, m: dict) -> None:
+    # Claude packages ship no image: the directory refuses an update that changes the images
+    # of the live version, and the listing icon is uploaded in the developer portal instead.
     for name in SHARED:
+        if name == "assets" and host == "claude":
+            continue
         shutil.copytree(SOURCE / name, dest / name, ignore=shutil.ignore_patterns("__pycache__"))
     (dest / "hooks").mkdir(parents=True)
     shutil.copyfile(SOURCE / "hooks" / f"hooks.{host}.json", dest / "hooks" / "hooks.json")
@@ -126,7 +129,7 @@ def write_directory_plugin(dest: Path, host: str, m: dict) -> None:
     """The package for a public plugin directory. OpenAI refuses lifecycle hooks. Anthropic
     allows command hooks only for a Verified organization, which PreSeen AI is (2026-12-11),
     so the Claude package carries the same hooks as the marketplace plugin."""
-    names = ("skills", "assets", "scripts") if host == "claude" else ("skills", "assets")
+    names = ("skills", "scripts") if host == "claude" else ("skills", "assets")
     for name in names:
         shutil.copytree(SOURCE / name, dest / name, ignore=shutil.ignore_patterns("__pycache__"))
     shutil.copyfile(SOURCE / "mcp.json", dest / ".mcp.json")
