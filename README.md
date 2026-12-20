@@ -76,6 +76,18 @@ Ask the agent:
 Use CoSens to call user_get. Do not write memory.
 ```
 
+## Chinese agent platforms
+
+For WorkBuddy, Doubao and Qwen Work the same skills ship as the **Friday** plugin, pointing at the Friday MCP for China (`https://friday-rsi-cn.stardust-ai.com/mcp`). These packages carry no hooks and no CoSens wording. They are generated into `plugins/cn/`; `python3 scripts/build.py --zip` writes the upload archives to `dist/`. The brand, URLs and Chinese text are in `source/cn/brand.json`.
+
+| Platform | Package | How it is used |
+| --- | --- | --- |
+| WorkBuddy | `plugins/cn/workbuddy/friday` (Claude plugin layout) | `codebuddy plugin marketplace add PreSeen/cosens-plugin`, then `codebuddy plugin install friday@friday-plugin` |
+| Doubao | `plugins/cn/doubao/friday` | upload with the Doubao Dev CLI or the developer backend |
+| Qwen Work | `plugins/cn/qwenwork/friday` | upload `connector/` and each skill as separate zips in the developer backend |
+
+Sign-in needs OAuth with dynamic client registration on the China gateway, and each platform's callback URL on the redirect allow-list. Do not submit before both are live.
+
 ## Repository layout
 
 ```text
